@@ -1,6 +1,7 @@
-import { eq } from "drizzle-orm";
+import { eq, and, inArray } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users } from "../drizzle/schema";
+import { InsertUser, users, rooms, strokes, turns, InsertRoom, InsertStroke, InsertTurn } from "../drizzle/schema";
+import type { Stroke, Point } from "../shared/drawtalk";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -89,4 +90,125 @@ export async function getUserByOpenId(openId: string) {
   return result.length > 0 ? result[0] : undefined;
 }
 
-// TODO: add feature queries here as your schema grows.
+// ============ DrawTalk Room Queries ============
+
+export async function createRoom(roomId: string, userId?: number): Promise<void> {
+  const db = await getDb();
+  if (!db) {
+    throw new Error("Database not available");
+  }
+
+  await db.insert(rooms).values({
+    roomId,
+    userId: userId ?? null,
+  });
+}
+
+export async function getRoomByRoomId(roomId: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+
+  const result = await db.select().from(rooms).where(eq(rooms.roomId, roomId)).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+// ============ DrawTalk Stroke Queries ============
+
+export async function addStrokes(strokesData: InsertStroke[]): Promise<void> {
+  const db = await getDb();
+  if (!db) {
+    throw new Error("Database not available");
+  }
+
+  if (strokesData.length === 0) return;
+  await db.insert(strokes).values(strokesData);
+}
+
+export async function getVisibleStrokesForRoom(roomId: string): Promise<Stroke[]> {
+  const db = await getDb();
+  if (!db) return [];
+
+  const result = await db
+    .select()
+    .from(strokes)
+    .where(
+      and(
+        eq(strokes.roomId, roomId),
+        inArray(strokes.layer, ["user_visible", "ai_visible"])
+      )
+    )
+    .orderBy(strokes.createdAt);
+
+  return result.map(dbStrokeToStroke);
+}
+
+export async function getAllStrokesForRoom(roomId: string): Promise<Stroke[]> {
+  const db = await getDb();
+  if (!db) return [];
+
+  const result = await db
+    .select()
+    .from(strokes)
+    .where(eq(strokes.roomId, roomId))
+    .orderBy(strokes.createdAt);
+
+  return result.map(dbStrokeToStroke);
+}
+
+export async function getHiddenStrokesForRoom(roomId: string): Promise<Stroke[]> {
+  const db = await getDb();
+  if (!db) return [];
+
+  const result = await db
+    .select()
+    .from(strokes)
+    .where(
+      and(
+        eq(strokes.roomId, roomId),
+        eq(strokes.layer, "ai_hidden")
+      )
+    )
+    .orderBy(strokes.createdAt);
+
+  return result.map(dbStrokeToStroke);
+}
+
+// Helper to convert DB stroke to Stroke type
+function dbStrokeToStroke(dbStroke: typeof strokes.$inferSelect): Stroke {
+  return {
+    strokeId: dbStroke.strokeId,
+    layer: dbStroke.layer,
+    actor: dbStroke.actor,
+    tool: dbStroke.tool,
+    color: dbStroke.color,
+    width: dbStroke.width,
+    points: dbStroke.points as Point[],
+    meta: dbStroke.meta as Record<string, unknown> | undefined,
+  };
+}
+
+// ============ DrawTalk Turn Queries ============
+
+export async function createTurn(turnData: InsertTurn): Promise<void> {
+  const db = await getDb();
+  if (!db) {
+    throw new Error("Database not available");
+  }
+
+  await db.insert(turns).values(turnData);
+}
+
+export async function updateTurnInterpretation(turnId: string, interpretation: string): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+
+  await db.update(turns).set({ interpretation }).where(eq(turns.turnId, turnId));
+}
+
+export async function getTurnCountForRoom(roomId: string): Promise<number> {
+  const db = await getDb();
+  if (!db) return 0;
+
+  const result = await db.select().from(turns).where(eq(turns.roomId, roomId));
+  return result.length;
+}
